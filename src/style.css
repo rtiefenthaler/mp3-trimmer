@@ -1,0 +1,22 @@
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #e8e8e8;
+  background: #16161a;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
