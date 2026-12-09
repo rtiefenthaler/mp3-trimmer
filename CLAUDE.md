@@ -22,7 +22,19 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
   - **M4A:** ffmpeg.wasm (or mp4box.js) stream copy, slice 5b only. Avoid multithreaded ffmpeg.wasm (needs COOP/COEP headers that GitHub Pages can't send).
   - "Precision follows zoom" / exact edge re-encoding is deferred to later ideas.
 - **Waveform:** wavesurfer.js with precomputed peaks + a media element, never its default full decode. Deep zoom (~1 s on screen) needs decoding of the visible window on demand. If wavesurfer fights this, fall back to a custom canvas renderer (decide in slice 2).
-- **Performance target:** a 4-hour, 320 kbps MP3 (~575 MB) shows its waveform in under 30 s. Measure in slice 1 before building on it.
+- **Performance target:** a 4-hour, 320 kbps MP3 (~575 MB) shows its waveform in under 30 s.
+- **Times on screen:** `mm:ss.mmm`, or `h:mm:ss.mmm` for files an hour or longer (`src/audio/time.ts`).
+- **MP3 timeline:** sample 0 is the first real sample after the LAME encoder delay + 529-sample decoder delay; duration excludes encoder padding. This matches the true source length (ffprobe reports ~26–40 ms longer because it doesn't trim).
+
+## How loading works (slice 1)
+
+- `detectKind` identifies files by content, not extension (M4A gets a "coming later" message).
+- **MP3:** `scanMp3` walks every frame header (8 MB reads) into a `Float64Array` of frame offsets, skipping ID3v2, the Xing/Info frame (reading LAME delay/padding), trailing tags, and resyncing past garbage. The same index will drive frame-accurate cutting in slice 4.
+- **MP3 peaks:** `buildMp3Peaks` decodes ~40 s chunks (1536 frames + 2 preroll frames for the bit reservoir) with `OfflineAudioContext.decodeAudioData` at the file's own sample rate, 4 chunks in parallel. Chromium decodes each chunk to exactly the expected sample count.
+- **WAV:** `parseWav` reads chunk headers (PCM 8/16/24/32-bit, float32, extensible, RF64, bad/streamed data sizes); peaks come straight from the raw samples in 8 MB chunks, no decoder.
+- Peaks: 100 abs-max buckets per second per channel (L drawn on top, R below), ~11 MB for 4 h stereo. Filled in place; the waveform redraws every 500 ms while building, and playback works immediately.
+- **Measured** (headless Chromium, 4-core cloud container): 4 h 320 kbps MP3 in 15.2 s; 4 h 16-bit WAV (2.5 GB) in 13.6 s; whole-browser memory peak 640–760 MB, JS heap < 10 MB.
+- Open risk for slices 3–4: seeking in a VBR MP3 without a seek table is approximate in browsers, so playback position may drift from the frame-index timeline. Check before relying on it for cut points.
 - **Original file is never modified.**
 - **Hosting:** run locally; GitHub Pages later if ever.
 - Test audio is gitignored; never commit audio files.
@@ -34,7 +46,7 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 ## Slices
 
 - [x] 0. Setup: repo, CLAUDE.md, Vite + React scaffold, hello world
-- [ ] 1. Load and see: open MP3 and WAV, waveform, play/pause. Time the 4-hour load.
+- [x] 1. Load and see: open MP3 and WAV, waveform, play/pause (button + Space), drag-and-drop, clear errors. 4-hour load timed.
 - [ ] 2. Zoom: buttons, scroll-wheel/trackpad zoom, time ruler
 - [ ] 3. Select: drag region, handles, start/end/length as mm:ss.ms, play selection
 - [ ] 4. Export: WAV and MP3 byte-range cutters, download
@@ -44,4 +56,6 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 
 ## Commands
 
-`npm run dev` · `npm test` · `npm run build`
+`npm run dev` · `npm test` · `npm run typecheck` · `npm run build`
+
+Check durations against ffprobe on real files (needs ffprobe): `TRIMMER_AUDIO_DIR=/path/to/audio npm test`
