@@ -4,7 +4,7 @@ Open an MP3, WAV, or M4A file in the browser, select a section on its waveform, 
 
 ## Run locally
 
-Needs Node 20 or later.
+Needs Node 20 or later. Built with Vite, React, and TypeScript.
 
 ```sh
 npm install

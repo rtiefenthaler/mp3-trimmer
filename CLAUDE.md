@@ -12,7 +12,9 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 
 ## Decisions
 
-- **Stack:** Vite + plain TypeScript (no framework), Vitest for unit tests. Keep it boring.
+- **Stack:** Vite + React + TypeScript, Vitest for unit tests. Keep it boring. React was chosen for the UI that later phases add (region lists, batch export, beatgrid settings).
+- **Rule 1: audio logic stays out of React.** Decoding, peaks, timing, and cutters live in `src/audio/` as plain TypeScript with no React imports, each unit tested.
+- **Rule 2: per-frame updates stay out of React state.** The playhead and waveform drawing update themselves (wavesurfer, canvas, refs, requestAnimationFrame); React renders the controls and only holds state that changes on user actions.
 - **Never hold a whole decoded file in memory.** A 4-hour file decodes to ~5 GB. Playback streams through an `<audio>` element on an object URL; the waveform is built by decoding in chunks.
 - **No re-encoding in v1.** Output = byte ranges of the input file.
   - **WAV:** new header + sample-aligned byte range via `Blob.slice`. Sample-accurate.
@@ -31,7 +33,7 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 
 ## Slices
 
-- [x] 0. Setup: repo, CLAUDE.md, Vite scaffold, hello world
+- [x] 0. Setup: repo, CLAUDE.md, Vite + React scaffold, hello world
 - [ ] 1. Load and see: open MP3 and WAV, waveform, play/pause. Time the 4-hour load.
 - [ ] 2. Zoom: buttons, scroll-wheel/trackpad zoom, time ruler
 - [ ] 3. Select: drag region, handles, start/end/length as mm:ss.ms, play selection
