@@ -10,6 +10,8 @@ export class PeakAccumulator {
   /** One array per displayed channel (1 or 2): channel 0 is drawn on top, 1 on the bottom. */
   readonly channels: Float32Array[]
   readonly sampleRate: number
+  /** Largest peak so far, for scaling the drawing to fill the height. */
+  max = 0
   private readonly samplesPerBucket: number
 
   constructor(sourceChannels: number, duration: number, sampleRate: number) {
@@ -42,6 +44,7 @@ export class PeakAccumulator {
           if (v > max) max = v
         }
         target[bucket] = max
+        if (max > this.max) this.max = max
       }
     }
   }

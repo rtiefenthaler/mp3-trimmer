@@ -13,7 +13,7 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 ## Decisions
 
 - **Stack:** Vite + React + TypeScript, Vitest for unit tests. Keep it boring. React was chosen for the UI that later phases add (region lists, batch export, beatgrid settings).
-- **Rule 1: audio logic stays out of React.** Decoding, peaks, timing, and cutters live in `src/audio/` as plain TypeScript with no React imports, each unit tested.
+- **Rule 1: audio logic stays out of React.** Decoding, peaks, timing, and cutters live in `src/audio/` as plain TypeScript with no React imports, each unit tested. The waveform view lives in `src/view/`: plain TypeScript and canvas, no React; its math (`viewport.ts`, `ruler.ts`) is pure and unit tested.
 - **Rule 2: per-frame updates stay out of React state.** The playhead and waveform drawing update themselves (wavesurfer, canvas, refs, requestAnimationFrame); React renders the controls and only holds state that changes on user actions.
 - **Never hold a whole decoded file in memory.** A 4-hour file decodes to ~5 GB. Playback streams through an `<audio>` element on an object URL; the waveform is built by decoding in chunks.
 - **No re-encoding in v1.** Output = byte ranges of the input file.
@@ -21,7 +21,8 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
   - **MP3:** parse frame headers, cut on frame boundaries (~26 ms), `Blob.slice`. Silent snapping; nothing on screen explains it. Meets the 50 ms criterion.
   - **M4A:** ffmpeg.wasm (or mp4box.js) stream copy, slice 5b only. Avoid multithreaded ffmpeg.wasm (needs COOP/COEP headers that GitHub Pages can't send).
   - "Precision follows zoom" / exact edge re-encoding is deferred to later ideas.
-- **Waveform:** wavesurfer.js with precomputed peaks + a media element, never its default full decode. Deep zoom (~1 s on screen) needs decoding of the visible window on demand. If wavesurfer fights this, fall back to a custom canvas renderer (decide in slice 2).
+- **Waveform: our own canvas view, not wavesurfer.js** (decided in slice 2). wavesurfer takes one fixed-resolution peaks array for the whole file, so at ~1 s across the screen 100 peaks/s is blocky, and full resolution for 4 h can't be held in memory. Our view draws the overview peaks when zoomed out and decodes just the visible window at full resolution when zoomed in. Selection (slice 3) will be ours too, not the Regions plugin.
+- **Playback:** `src/audio/player.ts`, a plain `<audio>` element on an object URL.
 - **Performance target:** a 4-hour, 320 kbps MP3 (~575 MB) shows its waveform in under 30 s.
 - **Times on screen:** `mm:ss.mmm`, or `h:mm:ss.mmm` for files an hour or longer (`src/audio/time.ts`).
 - **MP3 timeline:** sample 0 is the first real sample after the LAME encoder delay + 529-sample decoder delay; duration excludes encoder padding. This matches the true source length (ffprobe reports ~26–40 ms longer because it doesn't trim).
@@ -34,6 +35,16 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 - **WAV:** `parseWav` reads chunk headers (PCM 8/16/24/32-bit, float32, extensible, RF64, bad/streamed data sizes); peaks come straight from the raw samples in 8 MB chunks, no decoder.
 - Peaks: 100 abs-max buckets per second per channel (L drawn on top, R below), ~11 MB for 4 h stereo. Filled in place; the waveform redraws every 500 ms while building, and playback works immediately.
 - **Measured** (headless Chromium, 4-core cloud container): 4 h 320 kbps MP3 in 15.2 s; 4 h 16-bit WAV (2.5 GB) in 13.6 s; whole-browser memory peak 640–760 MB, JS heap < 10 MB.
+
+## How zoom works (slice 2)
+
+- `WaveformView` (`src/view/waveform-view.ts`) owns three canvases (ruler, waveform, overview strip) and a playhead div, redrawn in its own requestAnimationFrame loop.
+- Zoom range: whole file down to 0.5 s across the screen (`MIN_VISIBLE_SECONDS`).
+- Inputs: vertical wheel or two-finger swipe zooms around the pointer; pinch zooms (ctrl+wheel in Chrome/Firefox, `gesture*` events in Safari); horizontal swipe or shift+wheel scrolls; −/+ buttons zoom ×2 around the playhead if visible, else the middle; "Whole file" fits. The overview strip shows the visible range as a box: drag it, or click to jump. Click on the waveform seeks; drag is reserved for selection.
+- Detail: when a device pixel is narrower than one 10 ms peak bucket, `DetailLoader` (`src/audio/detail.ts`) decodes the visible range ± half a screen (debounced 60 ms, max 60 s) via `readSamples`, which reads WAV bytes directly or decodes MP3 frames through `decodeMp3Frames` (`src/audio/mp3-decode.ts`, shared with the peaks builder).
+- While playing, the view turns the page when the playhead runs off the right edge.
+- **Measured:** MP3 timeline matches the source WAV to the exact sample at 0.2 s, 1 h, 2 h and the last second of a 4 h file. Redraws hold 60 fps while zooming at full detail.
+- Wheel zoom speed (`zoom(0.003)` in `onWheel`) is tuned for Chrome; check mouse wheel and trackpad feel in Safari.
 - Open risk for slices 3–4: seeking in a VBR MP3 without a seek table is approximate in browsers, so playback position may drift from the frame-index timeline. Check before relying on it for cut points.
 - **Original file is never modified.**
 - **Hosting:** run locally; GitHub Pages later if ever.
@@ -47,7 +58,7 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 
 - [x] 0. Setup: repo, CLAUDE.md, Vite + React scaffold, hello world
 - [x] 1. Load and see: open MP3 and WAV, waveform, play/pause (button + Space), drag-and-drop, clear errors. 4-hour load timed.
-- [ ] 2. Zoom: buttons, scroll-wheel/trackpad zoom, time ruler
+- [x] 2. Zoom: buttons, scroll-wheel/trackpad/pinch zoom, time ruler, overview strip, detail decoding when zoomed in
 - [ ] 3. Select: drag region, handles, start/end/length as mm:ss.ms, play selection
 - [ ] 4. Export: WAV and MP3 byte-range cutters, download
 - [ ] 5. Rename: pre-filled, editable name with cleanup and extension

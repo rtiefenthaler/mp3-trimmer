@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type WaveSurfer from 'wavesurfer.js'
+import { DetailLoader } from './audio/detail'
 import { buildPeaks, createPeaks, openAudio, type LoadedAudio } from './audio/load'
-import { AbortedError } from './audio/peaks'
+import { AbortedError, type PeakAccumulator } from './audio/peaks'
+import { Player } from './audio/player'
 import { formatTime } from './audio/time'
 import { Waveform } from './components/Waveform'
+import { describeSpan } from './view/ruler'
+import { isFitted, visibleDuration, type Viewport } from './view/viewport'
+import type { WaveformView } from './view/waveform-view'
 
 interface Session {
   audio: LoadedAudio
-  url: string
-  peaks: Float32Array[]
+  player: Player
+  peaks: PeakAccumulator
+  detail: DetailLoader
 }
 
 type Status =
@@ -27,8 +32,10 @@ export default function App() {
   const [peaksVersion, setPeaksVersion] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const wsRef = useRef<WaveSurfer | null>(null)
+  const viewRef = useRef<WaveformView | null>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
+  const spanRef = useRef<HTMLSpanElement>(null)
+  const fitRef = useRef<HTMLButtonElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -44,10 +51,7 @@ export default function App() {
       const audio = await openAudio(file, (_phase, f) => setStatus({ kind: 'reading', progress: f }))
       if (abort.signal.aborted) return
       const acc = createPeaks(audio)
-      setSession((prev) => {
-        if (prev) URL.revokeObjectURL(prev.url)
-        return { audio, url: URL.createObjectURL(file), peaks: acc.channels }
-      })
+      setSession({ audio, player: new Player(file), peaks: acc, detail: new DetailLoader(audio) })
       setPeaksVersion(0)
       setStatus({ kind: 'waveform', progress: 0 })
 
@@ -71,31 +75,60 @@ export default function App() {
     } catch (e) {
       if (e instanceof AbortedError) return
       console.error(e)
-      setSession((prev) => {
-        if (prev) URL.revokeObjectURL(prev.url)
-        return null
-      })
+      setSession(null)
       setStatus({ kind: 'idle' })
       setError(e instanceof Error ? e.message : String(e))
     }
   }, [])
 
-  const handleWaveSurfer = useCallback((ws: WaveSurfer) => {
-    wsRef.current = ws
-    const showTime = (t: number) => {
-      if (timeRef.current) timeRef.current.textContent = formatTime(t, ws.getDuration() >= 3600)
+  // Release the old file's player and decoder when a new file replaces it.
+  useEffect(() => {
+    if (!session) return
+    const { player } = session
+    const offs = [
+      player.on('play', () => setIsPlaying(true)),
+      player.on('pause', () => setIsPlaying(false)),
+      player.on('ended', () => setIsPlaying(false)),
+      player.on('error', () => setError("The browser couldn't play this file.")),
+    ]
+    // The time readout updates every frame straight into the DOM, not through React state.
+    const showHours = session.audio.duration >= 3600
+    let raf = 0
+    let last = -1
+    const tick = () => {
+      const t = player.currentTime
+      if (t !== last && timeRef.current) {
+        last = t
+        timeRef.current.textContent = formatTime(t, showHours)
+      }
+      raf = requestAnimationFrame(tick)
     }
-    showTime(0)
-    ws.on('timeupdate', showTime)
-    ws.on('play', () => setIsPlaying(true))
-    ws.on('pause', () => setIsPlaying(false))
-    ws.on('finish', () => setIsPlaying(false))
-    ws.on('error', (e) => setError(`The browser couldn't play this file: ${e.message}`))
-  }, [])
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      offs.forEach((off) => off())
+      player.dispose()
+      session.detail.dispose()
+    }
+  }, [session])
 
   const togglePlay = useCallback(() => {
-    wsRef.current?.playPause()
+    session?.player.toggle()
+  }, [session])
+
+  const handleView = useCallback((view: WaveformView | null) => {
+    viewRef.current = view
   }, [])
+
+  // Updated straight into the DOM: this fires on every wheel event while zooming.
+  const handleViewChange = useCallback(
+    (v: Viewport) => {
+      if (!session) return
+      if (spanRef.current) spanRef.current.textContent = `Showing ${describeSpan(visibleDuration(v))}`
+      if (fitRef.current) fitRef.current.disabled = isFitted(v, session.audio.duration)
+    },
+    [session],
+  )
 
   // Space bar plays and pauses, unless you're typing in a field.
   useEffect(() => {
@@ -197,12 +230,13 @@ export default function App() {
           </div>
 
           <Waveform
-            key={session.url}
-            url={session.url}
             duration={session.audio.duration}
             peaks={session.peaks}
+            detail={session.detail}
+            player={session.player}
             peaksVersion={peaksVersion}
-            onReady={handleWaveSurfer}
+            onView={handleView}
+            onViewChange={handleViewChange}
           />
 
           <div className="transport">
@@ -214,6 +248,18 @@ export default function App() {
                 {formatTime(0, showHours)}
               </span>
               <span className="muted"> / {formatTime(session.audio.duration, showHours)}</span>
+            </span>
+            <span className="zoom">
+              <button type="button" onClick={() => viewRef.current?.zoomOut()} aria-label="Zoom out" title="Zoom out">
+                −
+              </button>
+              <button type="button" onClick={() => viewRef.current?.zoomIn()} aria-label="Zoom in" title="Zoom in">
+                +
+              </button>
+              <button type="button" ref={fitRef} onClick={() => viewRef.current?.fit()} title="Show the whole file">
+                Whole file
+              </button>
+              <span ref={spanRef} className="muted" data-testid="zoom-span" />
             </span>
             <span className="status muted" data-testid="load-status">
               {status.kind === 'waveform' && `Building waveform… ${Math.round(status.progress * 100)}%`}

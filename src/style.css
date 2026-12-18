@@ -95,7 +95,64 @@ button:hover {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 0.5rem 0;
+  overflow: hidden;
+}
+
+.wf {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wf canvas {
+  display: block;
+}
+
+.wf-ruler {
+  border-bottom: 1px solid var(--border);
+}
+
+.wf-main {
+  position: relative;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.wf-playhead,
+.wf-overview-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: #ff5c5c;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wf-overview {
+  position: relative;
+  border-top: 1px solid var(--border);
+  background: #191a20;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.wf-overview-box {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(138, 180, 255, 0.14);
+  border: 1px solid rgba(138, 180, 255, 0.6);
+  box-sizing: border-box;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.wf-overview-playhead {
+  width: 1px;
+  left: 0;
+  opacity: 0.8;
 }
 
 .transport {
@@ -112,6 +169,28 @@ button:hover {
 .time {
   font-variant-numeric: tabular-nums;
   font-size: 1.05rem;
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.zoom button {
+  min-width: 2.25rem;
+}
+
+.zoom button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  border-color: var(--border);
+}
+
+.zoom span {
+  margin-left: 0.4rem;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .transport .status {

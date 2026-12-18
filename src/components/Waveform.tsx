@@ -1,55 +1,54 @@
 import { useEffect, useRef } from 'react'
-import WaveSurfer from 'wavesurfer.js'
+import type { DetailLoader } from '../audio/detail'
+import type { PeakAccumulator } from '../audio/peaks'
+import type { Player } from '../audio/player'
+import type { Viewport } from '../view/viewport'
+import { WaveformView } from '../view/waveform-view'
 
 interface Props {
-  /** Object URL of the file; the media element streams from it. */
-  url: string
   duration: number
-  /** Peak arrays, filled in place while the waveform builds. */
-  peaks: Float32Array[]
+  peaks: PeakAccumulator
+  detail: DetailLoader
+  player: Player
   /** Bumped each time more peaks are ready, to trigger a redraw. */
   peaksVersion: number
-  onReady: (ws: WaveSurfer) => void
+  onView: (view: WaveformView | null) => void
+  onViewChange: (v: Viewport) => void
 }
 
 /**
- * Wraps wavesurfer.js. Wavesurfer never decodes the file here: it gets our
- * precomputed peaks and plays through a streaming media element. Per-frame
- * updates (playhead) happen inside wavesurfer, outside React.
+ * Mounts the canvas WaveformView. React only creates and destroys it; all
+ * drawing, zooming, and playhead movement happen inside the view.
  */
-export function Waveform({ url, duration, peaks, peaksVersion, onReady }: Props) {
+export function Waveform({ duration, peaks, detail, player, peaksVersion, onView, onViewChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const wsRef = useRef<WaveSurfer | null>(null)
-  const onReadyRef = useRef(onReady)
-  onReadyRef.current = onReady
+  const viewRef = useRef<WaveformView | null>(null)
+  const callbacks = useRef({ onView, onViewChange })
+  callbacks.current = { onView, onViewChange }
 
   useEffect(() => {
-    const ws = WaveSurfer.create({
-      container: containerRef.current!,
-      url,
-      peaks,
+    const view = new WaveformView(containerRef.current!, {
       duration,
-      height: 160,
-      waveColor: '#55617a',
-      progressColor: '#8ab4ff',
-      cursorColor: '#ff5c5c',
-      cursorWidth: 2,
-      normalize: true,
-      dragToSeek: true,
+      peaks,
+      detail,
+      getTime: () => player.currentTime,
+      isPlaying: () => player.playing,
+      onSeek: (t) => player.seek(t),
+      onViewChange: (v) => callbacks.current.onViewChange(v),
     })
-    wsRef.current = ws
-    onReadyRef.current(ws)
+    viewRef.current = view
+    callbacks.current.onView(view)
+    callbacks.current.onViewChange(view.viewport)
     return () => {
-      ws.destroy()
-      wsRef.current = null
+      view.destroy()
+      viewRef.current = null
+      callbacks.current.onView(null)
     }
-    // peaks is the same array object for the whole file; redraws go through peaksVersion.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, duration])
+  }, [duration, peaks, detail, player])
 
   useEffect(() => {
-    if (peaksVersion > 0) wsRef.current?.setOptions({ peaks, duration })
-  }, [peaksVersion, peaks, duration])
+    if (peaksVersion > 0) viewRef.current?.peaksUpdated()
+  }, [peaksVersion])
 
   return <div className="waveform" ref={containerRef} />
 }
