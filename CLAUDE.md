@@ -35,6 +35,7 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 - **WAV:** `parseWav` reads chunk headers (PCM 8/16/24/32-bit, float32, extensible, RF64, bad/streamed data sizes); peaks come straight from the raw samples in 8 MB chunks, no decoder.
 - Peaks: 100 abs-max buckets per second per channel (L drawn on top, R below), ~11 MB for 4 h stereo. Filled in place; the waveform redraws every 500 ms while building, and playback works immediately.
 - **Measured** (headless Chromium, 4-core cloud container): 4 h 320 kbps MP3 in 15.2 s; 4 h 16-bit WAV (2.5 GB) in 13.6 s; whole-browser memory peak 640–760 MB, JS heap < 10 MB.
+- **Measured on the user's Mac** (M4, real 4-hour radio show recording): 3.4 s in Safari, 3.7 s in Chrome. Safari works.
 
 ## How zoom works (slice 2)
 
