@@ -235,9 +235,9 @@ export default function App() {
         <input
           ref={fileInputRef}
           type="file"
-          // No `accept` filter: Safari turns it into macOS file types, which can grey out the
-          // Open button in the Finder dialog (notably for search results). Files are checked by
-          // content after choosing, with a clear message for unsupported ones.
+          // Only MP3 and WAV files can be chosen. Dropped files aren't filtered, so they're still
+          // checked by content, with a clear message for unsupported ones.
+          accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav"
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0]
