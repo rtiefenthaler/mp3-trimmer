@@ -46,6 +46,15 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 - While playing, the view turns the page when the playhead runs off the right edge.
 - **Measured:** MP3 timeline matches the source WAV to the exact sample at 0.2 s, 1 h, 2 h and the last second of a 4 h file. Redraws hold 60 fps while zooming at full detail.
 - Wheel zoom speed (`zoom(0.003)` in `onWheel`) is tuned for Chrome; check mouse wheel and trackpad feel in Safari.
+
+## How selection works (slice 3)
+
+- One selection (`src/view/selection.ts`, pure and unit tested), owned by `WaveformView`. Times are unsnapped; slice 4 decides how export snaps MP3 cuts to frames.
+- Drag on the waveform to select; drag either edge (6 px grab zone, `ew-resize` cursor) to adjust; dragging an edge past the other swaps them. Shift-click moves the nearer edge (or selects from the playhead if nothing is selected). A click without dragging (< 4 px) seeks. Dragging within 32 px of either side of the view auto-scrolls.
+- Zooming (wheel or pinch) with the pointer on a selection edge zooms around the edge itself, so it stays under the pointer even though one pixel is ~12 s when a 4-hour file is zoomed out.
+- Selection bar: start, end, length (written straight to the DOM during drags; React only holds "has a selection"); **Play selection**, **Play last 3 s** (to check the out point of a long selection), **Clear**. Esc clears. `Player.playRange` pauses at the end, checked every animation frame: measured 9–15 ms late.
+- Space is the play/pause key everywhere: its keyup is cancelled on buttons so a focused button isn't clicked as well.
+- Typed-in times are slice 6.
 - Open risk for slices 3–4: seeking in a VBR MP3 without a seek table is approximate in browsers, so playback position may drift from the frame-index timeline. Check before relying on it for cut points.
 - **Original file is never modified.**
 - **Hosting:** run locally; GitHub Pages later if ever.
@@ -60,7 +69,7 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 - [x] 0. Setup: repo, CLAUDE.md, Vite + React scaffold, hello world
 - [x] 1. Load and see: open MP3 and WAV, waveform, play/pause (button + Space), drag-and-drop, clear errors. 4-hour load timed.
 - [x] 2. Zoom: buttons, scroll-wheel/trackpad/pinch zoom, time ruler, overview strip, detail decoding when zoomed in
-- [ ] 3. Select: drag region, handles, start/end/length as mm:ss.ms, play selection
+- [x] 3. Select: drag region, handles, shift-click, start/end/length, play selection and its last 3 s
 - [ ] 4. Export: WAV and MP3 byte-range cutters, download
 - [ ] 5. Rename: pre-filled, editable name with cleanup and extension
 - [ ] 5b. M4A loading and export

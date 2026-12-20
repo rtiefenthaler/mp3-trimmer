@@ -129,6 +129,62 @@ button:hover {
   will-change: transform;
 }
 
+.wf-sel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(255, 196, 92, 0.16);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wf-sel-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffc45c;
+}
+
+/* A grip at the top of each edge, so the handles read as draggable. */
+.wf-sel-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 14px;
+  background: #ffc45c;
+  border-radius: 0 0 3px 3px;
+}
+
+.wf-sel-start {
+  left: -1px;
+}
+
+.wf-sel-start::before {
+  left: 0;
+  border-radius: 0 0 3px 0;
+}
+
+.wf-sel-end {
+  right: -1px;
+}
+
+.wf-sel-end::before {
+  right: 0;
+  border-radius: 0 0 0 3px;
+}
+
+.wf-overview-sel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(255, 196, 92, 0.35);
+  pointer-events: none;
+}
+
 .wf-overview {
   position: relative;
   border-top: 1px solid var(--border);
@@ -195,5 +251,49 @@ button:hover {
 
 .transport .status {
   margin-left: auto;
+  font-size: 0.9rem;
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.selection-bar .label {
+  color: #ffc45c;
+  font-weight: 600;
+}
+
+.selection-bar .times {
+  display: flex;
+  gap: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-bar .times b {
+  font-weight: 500;
+  margin-left: 0.35rem;
+}
+
+.selection-bar .actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.selection-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  border-color: var(--border);
+}
+
+.hint {
   font-size: 0.9rem;
 }

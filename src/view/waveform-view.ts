@@ -1,6 +1,7 @@
 import type { DetailLoader, DetailWindow } from '../audio/detail'
 import { PEAKS_PER_SECOND, type PeakAccumulator } from '../audio/peaks'
 import { formatTick, rulerTicks } from './ruler'
+import { extendSelection, hitEdge, makeSelection, otherEdge, type Selection } from './selection'
 import {
   centerOn,
   clampViewport,
@@ -23,6 +24,10 @@ import {
  * Zoomed out, it draws the overview peaks (100 per second). Zoomed in past
  * that, it asks the DetailLoader for full-resolution samples of the visible
  * stretch and draws those once they arrive.
+ *
+ * Selection: drag on the waveform to select, drag either edge to adjust,
+ * shift-click to move the nearer edge. Dragging near the left or right
+ * edge of the view scrolls it. A click without dragging seeks.
  */
 
 export interface WaveformViewOptions {
@@ -33,7 +38,21 @@ export interface WaveformViewOptions {
   isPlaying: () => boolean
   onSeek: (t: number) => void
   onViewChange?: (v: Viewport) => void
+  onSelectionChange?: (sel: Selection | null) => void
 }
+
+/** Pointer drags farther than this (CSS px) make a selection instead of seeking. */
+const DRAG_THRESHOLD_PX = 4
+/** Dragging within this distance of the view's left or right edge scrolls it. */
+const AUTOSCROLL_ZONE_PX = 32
+/** Fastest auto-scroll, as a fraction of the visible duration per frame. */
+const AUTOSCROLL_MAX = 0.03
+
+type Drag =
+  /** Button down, not yet moved far enough to count as a drag. */
+  | { kind: 'pending'; x0: number; t0: number; shift: boolean }
+  /** Making or resizing a selection; `fixed` is the edge that stays put. */
+  | { kind: 'select'; fixed: number }
 
 const RULER_H = 28
 const WAVE_H = 180
@@ -60,6 +79,10 @@ export class WaveformView {
   private readonly overview: HTMLCanvasElement
   private readonly overviewBox: HTMLDivElement
   private readonly overviewPlayhead: HTMLDivElement
+  private readonly selEl: HTMLDivElement
+  private readonly overviewSel: HTMLDivElement
+  private sel: Selection | null = null
+  private drag: Drag | null = null
   private readonly resizeObserver: ResizeObserver
   private dirty = true
   private overviewDirty = true
@@ -77,12 +100,15 @@ export class WaveformView {
     this.main = el('div', 'wf-main')
     this.wave = el('canvas', 'wf-wave')
     this.playhead = el('div', 'wf-playhead')
-    this.main.append(this.wave, this.playhead)
+    this.selEl = el('div', 'wf-sel')
+    this.selEl.append(el('div', 'wf-sel-handle wf-sel-start'), el('div', 'wf-sel-handle wf-sel-end'))
+    this.main.append(this.wave, this.selEl, this.playhead)
     const overviewWrap = el('div', 'wf-overview')
     this.overview = el('canvas')
     this.overviewBox = el('div', 'wf-overview-box')
     this.overviewPlayhead = el('div', 'wf-overview-playhead')
-    overviewWrap.append(this.overview, this.overviewBox, this.overviewPlayhead)
+    this.overviewSel = el('div', 'wf-overview-sel')
+    overviewWrap.append(this.overview, this.overviewSel, this.overviewBox, this.overviewPlayhead)
     this.root.append(this.ruler, this.main, overviewWrap)
     container.append(this.root)
 
@@ -114,6 +140,20 @@ export class WaveformView {
 
   fit() {
     this.setViewport(fitViewport(this.opts.duration, this.v.widthPx))
+  }
+
+  get selection(): Selection | null {
+    return this.sel
+  }
+
+  setSelection(sel: Selection | null) {
+    this.sel = sel
+    this.invalidate()
+    this.opts.onSelectionChange?.(sel)
+  }
+
+  clearSelection() {
+    if (this.sel) this.setSelection(null)
   }
 
   /** Call when more peaks are ready. */
@@ -166,18 +206,32 @@ export class WaveformView {
   // --- drawing ---
 
   private frame() {
+    this.autoScroll()
     this.followPlayhead()
     if (this.dirty) {
       this.dirty = false
       this.drawRuler()
       this.drawWave()
       this.drawOverviewBox()
+      this.drawSelection()
     }
     if (this.overviewDirty) {
       this.overviewDirty = false
       this.drawOverview()
     }
     this.drawPlayheads()
+  }
+
+  /** While dragging a selection near either side of the view, scroll that way. */
+  private autoScroll() {
+    if (this.drag?.kind !== 'select') return
+    const x = this.pointerX
+    const W = this.v.widthPx
+    const depth = x < AUTOSCROLL_ZONE_PX ? x - AUTOSCROLL_ZONE_PX : x > W - AUTOSCROLL_ZONE_PX ? x - (W - AUTOSCROLL_ZONE_PX) : 0
+    if (depth === 0) return
+    const speed = Math.max(-1, Math.min(1, depth / AUTOSCROLL_ZONE_PX)) * AUTOSCROLL_MAX
+    this.setViewport(panBy(this.v, speed * visibleDuration(this.v), this.opts.duration))
+    this.updateDrag()
   }
 
   /** While playing, turn the page when the playhead runs off the right edge. */
@@ -255,6 +309,23 @@ export class WaveformView {
     drawColumns(ctx, W, H / 2, H / 2 - 2, 0, this.opts.duration / W, this.opts.peaks, null)
   }
 
+  private drawSelection() {
+    const sel = this.sel
+    this.selEl.style.display = sel ? '' : 'none'
+    this.overviewSel.style.display = sel ? '' : 'none'
+    if (!sel) return
+    // Clamp just past the view so off-screen edges (and their handles) stay hidden.
+    const W = this.v.widthPx
+    const x0 = Math.max(-20, Math.min(W + 20, timeToX(this.v, sel.start)))
+    const x1 = Math.max(-20, Math.min(W + 20, timeToX(this.v, sel.end)))
+    this.selEl.style.transform = `translateX(${x0}px)`
+    this.selEl.style.width = `${Math.max(1, x1 - x0)}px`
+    const ox0 = (sel.start / this.opts.duration) * W
+    const ox1 = (sel.end / this.opts.duration) * W
+    this.overviewSel.style.transform = `translateX(${ox0}px)`
+    this.overviewSel.style.width = `${Math.max(2, ox1 - ox0)}px`
+  }
+
   private drawOverviewBox() {
     const W = this.v.widthPx
     const left = (this.v.start / this.opts.duration) * W
@@ -278,6 +349,8 @@ export class WaveformView {
 
     on(this.main, 'pointermove', (e) => {
       this.pointerX = localX(e, this.main)
+      if (this.drag) this.updateDrag()
+      else this.main.style.cursor = hitEdge(this.sel, this.v, this.pointerX) ? 'ew-resize' : ''
     })
     on(this.main, 'wheel', (e) => this.onWheel(e), { passive: false })
 
@@ -293,22 +366,33 @@ export class WaveformView {
       e.preventDefault()
       const factor = e.scale / this.gestureScale
       this.gestureScale = e.scale
-      this.setViewport(zoomAround(this.v, factor, xToTime(this.v, this.pointerX), this.opts.duration))
+      this.setViewport(zoomAround(this.v, factor, this.pointerAnchor(this.pointerX), this.opts.duration))
     })
     gesture('gestureend', (e) => {
       e.preventDefault()
       this.gestureActive = false
     })
 
-    // Click to seek. Dragging is kept free for making a selection (slice 3).
-    let downX: number | null = null
+    // Waveform: grab an edge to resize, drag to select, click to seek, shift-click to extend.
     on(this.main, 'pointerdown', (e) => {
-      if (e.button === 0) downX = localX(e, this.main)
+      if (e.button !== 0) return
+      const x = localX(e, this.main)
+      this.pointerX = x
+      this.main.setPointerCapture(e.pointerId)
+      const edge = e.shiftKey ? null : hitEdge(this.sel, this.v, x)
+      if (edge && this.sel) this.drag = { kind: 'select', fixed: otherEdge(this.sel, edge) }
+      else this.drag = { kind: 'pending', x0: x, t0: xToTime(this.v, x), shift: e.shiftKey }
     })
     on(this.main, 'pointerup', (e) => {
-      const x = localX(e, this.main)
-      if (downX !== null && Math.abs(x - downX) < 4) this.opts.onSeek(xToTime(this.v, x))
-      downX = null
+      const drag = this.drag
+      this.drag = null
+      if (drag?.kind !== 'pending') return
+      const t = xToTime(this.v, localX(e, this.main))
+      if (drag.shift) this.setSelection(extendSelection(this.sel, t, this.opts.getTime(), this.opts.duration))
+      else this.opts.onSeek(t)
+    })
+    on(this.main, 'pointercancel', () => {
+      this.drag = null
     })
 
     // Overview strip: drag the box to scroll, or click anywhere to jump there.
@@ -337,6 +421,31 @@ export class WaveformView {
   }
 
   /**
+   * The time to zoom around for a pointer at `x`. Over a selection edge it's
+   * the edge itself: zoomed out on a long file one pixel is many seconds, so
+   * the pointer can't sit exactly on it, and zooming around the pointer
+   * would push the edge off screen.
+   */
+  private pointerAnchor(x: number): number {
+    const edge = hitEdge(this.sel, this.v, x)
+    if (edge && this.sel) return edge === 'start' ? this.sel.start : this.sel.end
+    return xToTime(this.v, x)
+  }
+
+  /** Pointer moved (or the view scrolled under it) during a drag. */
+  private updateDrag(): void {
+    const drag = this.drag
+    if (!drag) return
+    const x = Math.max(0, Math.min(this.v.widthPx, this.pointerX))
+    if (drag.kind === 'pending') {
+      if (Math.abs(this.pointerX - drag.x0) < DRAG_THRESHOLD_PX) return
+      this.drag = { kind: 'select', fixed: drag.t0 }
+      return this.updateDrag()
+    }
+    this.setSelection(makeSelection(drag.fixed, xToTime(this.v, x), this.opts.duration))
+  }
+
+  /**
    * Scroll wheel and trackpad:
    * - vertical wheel or two-finger swipe up/down: zoom around the pointer
    * - pinch (ctrl+wheel in Chrome/Firefox): zoom around the pointer
@@ -348,7 +457,7 @@ export class WaveformView {
     const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.v.widthPx : 1
     const dx = e.deltaX * scale
     const dy = e.deltaY * scale
-    const anchor = xToTime(this.v, localX(e, this.main))
+    const anchor = this.pointerAnchor(localX(e, this.main))
     const zoom = (k: number) =>
       this.setViewport(zoomAround(this.v, clamp(Math.exp(-dy * k), 0.5, 2), anchor, this.opts.duration))
     if (e.ctrlKey) zoom(0.01)

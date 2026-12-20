@@ -6,6 +6,7 @@ import { Player } from './audio/player'
 import { formatTime } from './audio/time'
 import { Waveform } from './components/Waveform'
 import { describeSpan } from './view/ruler'
+import { selectionLength, type Selection } from './view/selection'
 import { isFitted, visibleDuration, type Viewport } from './view/viewport'
 import type { WaveformView } from './view/waveform-view'
 
@@ -24,6 +25,8 @@ type Status =
 
 /** How often to redraw while the waveform is still building. */
 const REDRAW_MS = 500
+/** "Play last 3 s" plays this much of the end of the selection. */
+const END_PREVIEW_SECONDS = 3
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -36,6 +39,10 @@ export default function App() {
   const timeRef = useRef<HTMLSpanElement>(null)
   const spanRef = useRef<HTMLSpanElement>(null)
   const fitRef = useRef<HTMLButtonElement>(null)
+  const selStartRef = useRef<HTMLElement>(null)
+  const selEndRef = useRef<HTMLElement>(null)
+  const selLengthRef = useRef<HTMLElement>(null)
+  const [hasSelection, setHasSelection] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -130,17 +137,54 @@ export default function App() {
     [session],
   )
 
-  // Space bar plays and pauses, unless you're typing in a field.
+  // Selection times change on every pointer move while dragging, so they go straight into the DOM.
+  // Only "is there a selection" goes through React state, to enable the buttons.
+  const handleSelectionChange = useCallback(
+    (sel: Selection | null) => {
+      const showHours = (session?.audio.duration ?? 0) >= 3600
+      const fmt = (t: number) => formatTime(t, showHours)
+      if (selStartRef.current) selStartRef.current.textContent = sel ? fmt(sel.start) : '–'
+      if (selEndRef.current) selEndRef.current.textContent = sel ? fmt(sel.end) : '–'
+      if (selLengthRef.current) selLengthRef.current.textContent = sel ? fmt(selectionLength(sel)) : '–'
+      setHasSelection(sel !== null)
+    },
+    [session],
+  )
+
+  const playSelection = useCallback(() => {
+    const sel = viewRef.current?.selection
+    if (sel && session) session.player.playRange(sel.start, sel.end)
+  }, [session])
+
+  /** Plays the last few seconds, to check the out point without sitting through a long selection. */
+  const playSelectionEnd = useCallback(() => {
+    const sel = viewRef.current?.selection
+    if (sel && session) session.player.playRange(Math.max(sel.start, sel.end - END_PREVIEW_SECONDS), sel.end)
+  }, [session])
+
+  // Space plays and pauses; Esc clears the selection. Not while typing in a field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || !session) return
+      if (!session) return
       const target = e.target as HTMLElement
       if (target.closest('input, textarea, [contenteditable]')) return
-      e.preventDefault()
-      togglePlay()
+      if (e.code === 'Space') {
+        e.preventDefault()
+        togglePlay()
+      } else if (e.key === 'Escape') {
+        viewRef.current?.clearSelection()
+      }
+    }
+    // Browsers "click" a focused button when Space is released; Space is ours, so cancel that.
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && (e.target as HTMLElement).closest('button')) e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKeyUp)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
+    }
   }, [session, togglePlay])
 
   // Drag and drop anywhere on the page.
@@ -239,6 +283,7 @@ export default function App() {
             peaksVersion={peaksVersion}
             onView={handleView}
             onViewChange={handleViewChange}
+            onSelectionChange={handleSelectionChange}
           />
 
           <div className="transport">
@@ -266,6 +311,40 @@ export default function App() {
             <span className="status muted" data-testid="load-status">
               {status.kind === 'waveform' && `Building waveform… ${Math.round(status.progress * 100)}%`}
               {status.kind === 'ready' && `Loaded in ${status.seconds.toFixed(1)} s`}
+            </span>
+          </div>
+
+          <div className="selection-bar" data-testid="selection-bar">
+            <span className="label">Selection</span>
+            <span className="times">
+              <span>
+                Start<b ref={selStartRef} data-testid="sel-start">–</b>
+              </span>
+              <span>
+                End<b ref={selEndRef} data-testid="sel-end">–</b>
+              </span>
+              <span>
+                Length<b ref={selLengthRef} data-testid="sel-length">–</b>
+              </span>
+            </span>
+            {!hasSelection && (
+              <span className="hint muted">Drag across the waveform to select. Shift-click moves the nearer edge.</span>
+            )}
+            <span className="actions">
+              <button type="button" disabled={!hasSelection} onClick={playSelection}>
+                Play selection
+              </button>
+              <button type="button" disabled={!hasSelection} onClick={playSelectionEnd}>
+                Play last {END_PREVIEW_SECONDS} s
+              </button>
+              <button
+                type="button"
+                disabled={!hasSelection}
+                onClick={() => viewRef.current?.clearSelection()}
+                title="Clear the selection (Esc)"
+              >
+                Clear
+              </button>
             </span>
           </div>
         </section>
