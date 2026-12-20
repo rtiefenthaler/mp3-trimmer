@@ -69,6 +69,13 @@ export interface InfoFrame {
   /** Encoder delay and padding in samples, from the LAME tag, if present. */
   encoderDelay: number
   encoderPadding: number
+  /** Where the 36-byte LAME tag starts within the frame, or null if there isn't one. */
+  lameOffset: number | null
+}
+
+/** Bytes of side information after the header (and CRC) in a Layer III frame. */
+export function sideInfoLength(h: Pick<Mp3FrameHeader, 'version' | 'channels'>): number {
+  return h.version === 1 ? (h.channels === 1 ? 17 : 32) : h.channels === 1 ? 9 : 17
 }
 
 /**
@@ -76,8 +83,7 @@ export interface InfoFrame {
  * not audio. `frame` must hold the whole frame.
  */
 export function parseInfoFrame(frame: Uint8Array, h: Mp3FrameHeader): InfoFrame | null {
-  const sideInfo = h.version === 1 ? (h.channels === 1 ? 17 : 32) : h.channels === 1 ? 9 : 17
-  const xingAt = 4 + sideInfo
+  const xingAt = 4 + sideInfoLength(h)
   const tag = ascii(frame, xingAt, 4)
   if (tag === 'Xing' || tag === 'Info') {
     const flags = (frame[xingAt + 4] << 24) | (frame[xingAt + 5] << 16) | (frame[xingAt + 6] << 8) | frame[xingAt + 7]
@@ -88,14 +94,16 @@ export function parseInfoFrame(frame: Uint8Array, h: Mp3FrameHeader): InfoFrame 
     if (flags & 8) p += 4 // quality
     let encoderDelay = 0
     let encoderPadding = 0
+    let lameOffset: number | null = null
     // LAME tag: 9-byte encoder string, then delay/padding at byte 21 (12 bits each).
-    if (p + 24 <= frame.length && /^(LAME|Lavf|Lavc|GOGO|L3.9)/.test(ascii(frame, p, 4))) {
+    if (p + 36 <= frame.length && /^(LAME|Lavf|Lavc|GOGO|L3.9)/.test(ascii(frame, p, 4))) {
+      lameOffset = p
       encoderDelay = (frame[p + 21] << 4) | (frame[p + 22] >> 4)
       encoderPadding = ((frame[p + 22] & 0x0f) << 8) | frame[p + 23]
     }
-    return { kind: tag, encoderDelay, encoderPadding }
+    return { kind: tag, encoderDelay, encoderPadding, lameOffset }
   }
-  if (ascii(frame, 36, 4) === 'VBRI') return { kind: 'VBRI', encoderDelay: 0, encoderPadding: 0 }
+  if (ascii(frame, 36, 4) === 'VBRI') return { kind: 'VBRI', encoderDelay: 0, encoderPadding: 0, lameOffset: null }
   return null
 }
 

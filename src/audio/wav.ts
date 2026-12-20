@@ -18,6 +18,8 @@ export interface WavInfo {
   /** Total sample frames (per channel). */
   frameCount: number
   duration: number
+  /** The original 'fmt ' chunk body, copied unchanged into exports. */
+  fmtChunk: Uint8Array
 }
 
 const FORMAT_PCM = 1
@@ -37,7 +39,7 @@ export function parseWavHeader(head: Uint8Array, fileSize: number): WavInfo {
     throw new Error('This is not a valid WAV file.')
   }
 
-  let fmt: { format: number; channels: number; sampleRate: number; blockAlign: number; bits: number } | null = null
+  let fmt: Fmt | null = null
   let rf64DataSize: number | null = null
   let p = 12
   while (p + 8 <= head.length) {
@@ -55,6 +57,7 @@ export function parseWavHeader(head: Uint8Array, fileSize: number): WavInfo {
         sampleRate: view.getUint32(body + 4, true),
         blockAlign: view.getUint16(body + 12, true),
         bits: view.getUint16(body + 14, true),
+        raw: head.slice(body, body + size),
       }
     } else if (id === 'data') {
       if (!fmt) throw new Error('This WAV file has no format chunk before its audio.')
@@ -65,8 +68,17 @@ export function parseWavHeader(head: Uint8Array, fileSize: number): WavInfo {
   throw new Error('This WAV file has no audio data chunk.')
 }
 
+interface Fmt {
+  format: number
+  channels: number
+  sampleRate: number
+  blockAlign: number
+  bits: number
+  raw: Uint8Array
+}
+
 function buildInfo(
-  fmt: { format: number; channels: number; sampleRate: number; blockAlign: number; bits: number },
+  fmt: Fmt,
   dataOffset: number,
   declaredSize: number,
   rf64DataSize: number | null,
@@ -95,6 +107,7 @@ function buildInfo(
     dataSize: size,
     frameCount,
     duration: frameCount / fmt.sampleRate,
+    fmtChunk: fmt.raw,
   }
 }
 

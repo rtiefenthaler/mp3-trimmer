@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DetailLoader } from './audio/detail'
+import { defaultExportName, exportSelection } from './audio/export'
 import { buildPeaks, createPeaks, openAudio, type LoadedAudio } from './audio/load'
 import { AbortedError, type PeakAccumulator } from './audio/peaks'
 import { Player } from './audio/player'
 import { formatTime } from './audio/time'
 import { Waveform } from './components/Waveform'
+import { downloadBlob } from './download'
 import { describeSpan } from './view/ruler'
 import { selectionLength, type Selection } from './view/selection'
 import { isFitted, visibleDuration, type Viewport } from './view/viewport'
@@ -43,6 +45,9 @@ export default function App() {
   const selEndRef = useRef<HTMLElement>(null)
   const selLengthRef = useRef<HTMLElement>(null)
   const [hasSelection, setHasSelection] = useState(false)
+  const exportNameRef = useRef<HTMLElement>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportNote, setExportNote] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -51,6 +56,7 @@ export default function App() {
     const abort = new AbortController()
     abortRef.current = abort
     setError(null)
+    setExportNote(null)
     setIsPlaying(false)
     setStatus({ kind: 'reading', progress: 0 })
     const started = performance.now()
@@ -146,10 +152,33 @@ export default function App() {
       if (selStartRef.current) selStartRef.current.textContent = sel ? fmt(sel.start) : '–'
       if (selEndRef.current) selEndRef.current.textContent = sel ? fmt(sel.end) : '–'
       if (selLengthRef.current) selLengthRef.current.textContent = sel ? fmt(selectionLength(sel)) : '–'
+      if (exportNameRef.current) {
+        exportNameRef.current.textContent =
+          sel && session ? `${defaultExportName(session.audio, sel.start, sel.end)} · ${estimateSize(session.audio, sel)}` : ''
+      }
       setHasSelection(sel !== null)
     },
     [session],
   )
+
+  const exportCurrent = useCallback(async () => {
+    const sel = viewRef.current?.selection
+    if (!sel || !session) return
+    setExporting(true)
+    setExportNote(null)
+    try {
+      const name = defaultExportName(session.audio, sel.start, sel.end)
+      const result = await exportSelection(session.audio, sel.start, sel.end)
+      downloadBlob(result.blob, name)
+      setExportNote(`Saved ${name} (${formatBytes(result.blob.size)}, ${formatTime(result.duration, result.duration >= 3600)}) to your downloads.`)
+      console.info('[export]', name, JSON.stringify({ bytes: result.blob.size, duration: result.duration, mp3Plan: result.mp3Plan }))
+    } catch (e) {
+      console.error(e)
+      setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setExporting(false)
+    }
+  }, [session])
 
   const playSelection = useCallback(() => {
     const sel = viewRef.current?.selection
@@ -347,10 +376,35 @@ export default function App() {
               </button>
             </span>
           </div>
+
+          <div className="export-bar">
+            <button type="button" className="primary" disabled={!hasSelection || exporting} onClick={exportCurrent}>
+              {exporting ? 'Exporting…' : 'Export selection'}
+            </button>
+            <span className="muted" ref={exportNameRef} data-testid="export-name" />
+            {exportNote && (
+              <span className="export-note" data-testid="export-note">
+                {exportNote}
+              </span>
+            )}
+          </div>
         </section>
       )}
     </main>
   )
+}
+
+/** Output size: exact for WAV, proportional for MP3 (the bitrate can vary). */
+function estimateSize(audio: LoadedAudio, sel: Selection): string {
+  const length = selectionLength(sel)
+  if (audio.wav) return formatBytes(length * audio.wav.sampleRate * audio.wav.blockAlign)
+  return `about ${formatBytes((length / audio.duration) * audio.file.size)}`
+}
+
+function formatBytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)} MB`
+  return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
 /** Average bitrate from the frame index; shows "CBR" when every frame has the same size class. */

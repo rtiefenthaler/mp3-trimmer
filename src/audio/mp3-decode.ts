@@ -8,7 +8,7 @@ import type { Mp3Index } from './mp3'
  */
 const PREROLL_FRAMES = 2
 /** The standard MP3 decoder delay, in samples. */
-const DECODER_DELAY = 529
+export const DECODER_DELAY = 529
 
 /** Samples to skip at the start of the frame stream so timeline sample 0 is the first real sample. */
 export function mp3StartSkip(index: Mp3Index): number {

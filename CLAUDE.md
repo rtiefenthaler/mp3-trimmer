@@ -18,7 +18,7 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 - **Never hold a whole decoded file in memory.** A 4-hour file decodes to ~5 GB. Playback streams through an `<audio>` element on an object URL; the waveform is built by decoding in chunks.
 - **No re-encoding in v1.** Output = byte ranges of the input file.
   - **WAV:** new header + sample-aligned byte range via `Blob.slice`. Sample-accurate.
-  - **MP3:** parse frame headers, cut on frame boundaries (~26 ms), `Blob.slice`. Silent snapping; nothing on screen explains it. Meets the 50 ms criterion.
+  - **MP3:** copy whole frames, plus a new Info/Xing frame whose LAME tag delay/padding trims to the exact sample in gapless players (see "How export works"). Selection times are never snapped.
   - **M4A:** ffmpeg.wasm (or mp4box.js) stream copy, slice 5b only. Avoid multithreaded ffmpeg.wasm (needs COOP/COEP headers that GitHub Pages can't send).
   - "Precision follows zoom" / exact edge re-encoding is deferred to later ideas.
 - **Waveform: our own canvas view, not wavesurfer.js** (decided in slice 2). wavesurfer takes one fixed-resolution peaks array for the whole file, so at ~1 s across the screen 100 peaks/s is blocky, and full resolution for 4 h can't be held in memory. Our view draws the overview peaks when zoomed out and decodes just the visible window at full resolution when zoomed in. Selection (slice 3) will be ours too, not the Regions plugin.
@@ -55,7 +55,18 @@ Out: other formats, multiple regions, fades or effects, undo history, accounts, 
 - Selection bar: start, end, length (written straight to the DOM during drags; React only holds "has a selection"); **Play selection**, **Play last 3 s** (to check the out point of a long selection), **Clear**. Esc clears. `Player.playRange` pauses at the end, checked every animation frame: measured 9–15 ms late.
 - Space is the play/pause key everywhere: its keyup is cancelled on buttons so a focused button isn't clicked as well.
 - Typed-in times are slice 6.
-- Open risk for slices 3–4: seeking in a VBR MP3 without a seek table is approximate in browsers, so playback position may drift from the frame-index timeline. Check before relying on it for cut points.
+
+## How export works (slice 4)
+
+- `exportSelection` (`src/audio/export.ts`) returns a Blob made of a new header plus `file.slice(...)` of the original: nothing is decoded, re-encoded, or copied into memory, and the original is only ever read. `downloadBlob` (`src/download.ts`) saves it via a normal download. A 1-hour cut downloads in 0.3 s (MP3) / 1.2 s (WAV, 635 MB).
+- **WAV** (`wav-export.ts`): original `fmt ` chunk + new `data` chunk with the sample-aligned byte range; RF64 if over 4 GB. Other chunks (LIST, bext) are not copied.
+- **MP3** (`mp3-export.ts`): frames covering the selection, plus preroll frames before it, plus a new first frame with an Info (CBR) or Xing (VBR) header (frame count, byte count, seek table) and a LAME tag (copied from the original's when present) with encoder delay/padding set so a gapless decoder plays exactly the selection. Tag CRC is computed; music CRC is left 0.
+  - Preroll = enough frames for the start frame's bit reservoir (its `main_data_begin`) and 1 frame for decoder warm-up plus that frame's reservoir. Usually 1–2 frames. When that's more than 2 (low bitrates borrow from 4+ frames back, beyond the 4095-sample delay field), a silent **carrier frame** (zero side info) holding the 511 reservoir bytes before the preroll is inserted instead, and 1 preroll frame suffices.
+  - Players that ignore the LAME tag play the preroll too: the cut starts 26–78 ms early (ffprobe's container duration shows this, e.g. 3600.065 s for a 1-hour cut).
+  - **ID3 tags are not copied** (open question in the PRD). A copied `iTunSMPB` comment would override our gapless info in Apple Music, and TLEN would be wrong.
+- **Measured** with `src/audio/__tests__/real-export.test.ts` (ffmpeg decodes, gapless): every cut of the 4-hour MP3 and WAV, a 24-bit 48 kHz WAV, and 320 kbps CBR and ~78 kbps VBR MP3s decodes to exactly the selected number of samples (including a full hour), with zero sample difference from the same stretch of the original.
+- Export name for now: `<original>_trim_<start>-<end>.<ext>` with whole seconds (`12m30s`, `1h02m05s`), rounded like the on-screen times. Editable in slice 5.
+- Open risk (VBR MP3 only; CBR is unaffected): browsers seek VBR MP3s approximately (Xing seek tables have 1% resolution), so what you hear after a seek may be slightly off the frame-index timeline the waveform and cuts use. The cut itself is exact; only by-ear placement could drift. Not yet measured.
 - **Original file is never modified.**
 - **Hosting:** run locally; GitHub Pages later if ever.
 - Test audio is gitignored; never commit audio files.
@@ -70,7 +81,7 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 - [x] 1. Load and see: open MP3 and WAV, waveform, play/pause (button + Space), drag-and-drop, clear errors. 4-hour load timed.
 - [x] 2. Zoom: buttons, scroll-wheel/trackpad/pinch zoom, time ruler, overview strip, detail decoding when zoomed in
 - [x] 3. Select: drag region, handles, shift-click, start/end/length, play selection and its last 3 s
-- [ ] 4. Export: WAV and MP3 byte-range cutters, download
+- [x] 4. Export: WAV and MP3 cutters without re-encoding (sample-exact in gapless players), download
 - [ ] 5. Rename: pre-filled, editable name with cleanup and extension
 - [ ] 5b. M4A loading and export
 - [ ] 6. Polish: shortcuts, typed-in times, error states, 4-hour speed and memory test
@@ -79,4 +90,4 @@ One slice at a time: build, test, commit, push. Real-file tests (4-hour recordin
 
 `npm run dev` · `npm test` · `npm run typecheck` · `npm run build`
 
-Check durations against ffprobe on real files (needs ffprobe): `TRIMMER_AUDIO_DIR=/path/to/audio npm test`
+Check real files (needs ffmpeg/ffprobe): `TRIMMER_AUDIO_DIR=/path/to/audio npm test` compares durations with ffprobe and exports cuts that ffmpeg must decode to the exact length and the original's samples.

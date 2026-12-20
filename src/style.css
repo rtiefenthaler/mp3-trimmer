@@ -297,3 +297,32 @@ button:hover {
 .hint {
   font-size: 0.9rem;
 }
+
+.export-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  flex-wrap: wrap;
+}
+
+button.primary {
+  background: #2f4a7a;
+  border-color: #4a6fae;
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #3a5a92;
+  border-color: var(--accent);
+}
+
+button.primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.export-note {
+  color: #9fd49f;
+  font-size: 0.9rem;
+}
